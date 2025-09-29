@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Swiss Map Polygon</title>
+
+<!-- CSS -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.pm/dist/leaflet.pm.css"/>
+<style>
+  body { margin:0; padding:0; font-family:'IBM Plex Sans', sans-serif; }
+  #map { width:100vw; height:90vh; }
+  #info { padding:10px; color:#023ad9; }
+</style>
+
+</head>
+<body>
+
+<div id="map"></div>
+<div id="info">Draw a polygon to get elevation.</div>
+
+<!-- JS Libraries (load in exact order!) -->
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.pm/dist/leaflet.pm.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.7.6/proj4.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4leaflet/1.0.2/proj4leaflet.js"></script>
+
+<!-- Your JS -->
+<script>
+  // Wait until everything is loaded
+  window.onload = function() {
+
+    // Swiss LV95 projection
+    proj4.defs("EPSG:2056","+proj=somerc +lat_0=46.95240555555556 +lon_0=7.439583333333333 " +
+      "+k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel " +
+      "+towgs84=674.374,15.056,405.346,0,0,0,0 +units=m +no_defs");
+
+    // Initialize map
+    const map = L.map('map').setView([46.8, 8.3], 8);
+
+    // Base OSM
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    // Soil overlay
+    const soils = L.tileLayer.wms("https://wms.geo.admin.ch/", {
+      layers: "ch.bafu.boden-geeignet-gewaesserschutz",
+      format: "image/png",
+      transparent: true,
+      opacity: 0.6,
+      attribution: "© geo.admin.ch / FOEN"
+    }).addTo(map);
+
+    // Drawing controls
+    map.pm.addControls({
+      position: 'topleft',
+      drawPolygon: true,
+      editMode: true,
+      removalMode: true
+    });
+
+    // Polygon created
+    map.on('pm:create', async e => {
+      const layer = e.layer;
+      const geojson = layer.toGeoJSON();
+      const coords = geojson.geometry.coordinates[0];
+
+      // Compute centroid
+      const centroid = coords.reduce(
+        (acc, cur) => [acc[0]+cur[0], acc[1]+cur[1]],
+        [0,0]
+      ).map(sum => sum/coords.length);
+
+      const lon = centroid[0];
+      const lat = centroid[1];
+
+      // Reproject to LV95
+      const [easting, northing] = proj4("EPSG:4326","EPSG:2056",[lon,lat]);
+
+      // Swisstopo elevation
+      const url = `https://api3.geo.admin.ch/rest/services/height?easting=${easting}&northing=${northing}&sr=2056`;
+
+      try {
+        const res = await fetch(url);
+        const data = await res.json();
+        const elevation = data.height || "n/a";
+
+        layer.bindPopup(`<b>Centroid elevation:</b> ${elevation} m`).openPopup();
+        document.getElementById('info').innerHTML =
+          `Polygon centroid elevation: <b>${elevation} m</b>`;
+      } catch(err) {
+        console.error(err);
+        alert("Error fetching elevation data");
+      }
+    });
+
+  };
+</script>
+
+</body>
+</html>
